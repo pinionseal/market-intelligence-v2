@@ -294,9 +294,9 @@ async function getMarketSnapshot() {
         });
         
         return {
-            btc_price: btcResponse.data.price,
-            eth_price: ethResponse.data.price,
-            timestamp: new Date().toISOString()
+          btc_price: btcResponse.data.data.current_price,
+          eth_price: ethResponse.data.data.current_price,
+          timestamp: new Date().toISOString()
         };
     } catch (error) {
         console.error('Market snapshot error:', error.message);
