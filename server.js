@@ -1,35 +1,32 @@
-// server.js - SMIS Backend with Correct Tool Implementation
+// server.js - SMIS Backend with OpenAI and Tool Calling
 const express = require('express');
 const cors = require('cors');
-const OpenAI = require('openai');
 const axios = require('axios');
 const sqlite3 = require('sqlite3').verbose();
+const OpenAI = require('openai');
 require('dotenv').config();
 
 const app = express();
+const PORT = process.env.PORT || 3001;
+
+// Initialize OpenAI
+const openai = new OpenAI({
+    apiKey: process.env.OPENAI_API_KEY
+});
+
+// Middleware
 app.use(cors());
 app.use(express.json());
 
 // Configuration
-const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
-const API_KEY = process.env.API_KEY; // XSMIS API key
-const MODEL = process.env.MODEL || 'gpt-4o-mini';
-const PORT = process.env.PORT || 3001;
+const XSMIS_API_BASE = 'https://api.xsmis.com';
+const XSMIS_API_KEY = process.env.XSMIS_API_KEY;
+const GPT_ASSISTANT_ID = process.env.GPT_ASSISTANT_ID; // Your custom GPT ID if using assistants
 
-if (!OPENAI_API_KEY) {
-    console.error('Missing OPENAI_API_KEY');
-    process.exit(1);
-}
-if (!API_KEY) {
-    console.error('Missing API_KEY (x-api-key for api.xsmis.com)');
-    process.exit(1);
-}
-
-const openai = new OpenAI({ apiKey: OPENAI_API_KEY });
-
-// Initialize Database for learning system
+// Initialize Database
 const db = new sqlite3.Database('./smis_data.db');
 
+// Create tables
 db.serialize(() => {
     db.run(`
         CREATE TABLE IF NOT EXISTS interactions (
@@ -54,198 +51,225 @@ db.serialize(() => {
     `);
 });
 
-// Helper: call your gateway (adds x-api-key)
-async function callGateway(path) {
-    const url = `https://api.xsmis.com${path}`;
-    console.log('Calling gateway:', url);
-    
-    try {
-        const response = await axios.get(url, {
-            headers: { 'x-api-key': API_KEY }
-        });
-        return response.data;
-    } catch (error) {
-        console.error(`Gateway error for ${path}:`, error.message);
-        if (error.response) {
-            return { 
-                error: `Gateway ${error.response.status}`, 
-                body: error.response.data 
-            };
-        }
-        return { error: error.message };
-    }
-}
-
-// Map tool names -> handlers
-const toolFns = {
-    async get_overview() {
-        return await callGateway(`/overview`);
-    },
-    
-    async get_etf_flows({ days = 30, source = 'auto' }) {
-        const q = new URLSearchParams({ days: String(days), source });
-        return await callGateway(`/etf/flows?${q.toString()}`);
-    },
-    
-    async get_news({ query = '', sources = 'coindesk,cointelegraph', days = 3 }) {
-        const q = new URLSearchParams({ query, sources, days: String(days) });
-        return await callGateway(`/news?${q.toString()}`);
-    },
-    
-    async get_price({ symbol, vs = 'USD', window = null, ohlc = false }) {
-        const q = new URLSearchParams({ symbol, vs, ohlc: String(ohlc) });
-        if (window) q.set('window', window);
-        return await callGateway(`/price?${q.toString()}`);
-    }
-};
-
-// The executeToolCall helper
-async function executeToolCall(openAIChoice, toolFns) {
-    const calls = openAIChoice.message.tool_calls || [];
-    const results = [];
-
-    for (const call of calls) {
-        const { id: tool_call_id, function: fnCall } = call;
-        const { name, arguments: argsJSON } = fnCall || {};
-        const fn = toolFns[name];
-        let content = { error: 'Unknown tool' };
-
-        try {
-            const args = argsJSON ? JSON.parse(argsJSON) : {};
-            console.log(`Executing tool: ${name}`, args);
-            content = fn ? await fn(args) : content;
-        } catch (e) {
-            console.error(`Tool error for ${name}:`, e);
-            content = { error: String(e) };
-        }
-
-        results.push({
-            role: 'tool',
-            tool_call_id,
-            content: JSON.stringify(content)
-        });
-    }
-    return results;
-}
-
 // Tool definitions for OpenAI
 const tools = [
     {
-        type: 'function',
+        type: "function",
         function: {
-            name: 'get_overview',
-            description: 'Global crypto market overview (market cap, volume, dominance) from XSMIS gateway.',
-            parameters: { type: 'object', properties: {}, additionalProperties: false }
-        }
-    },
-    {
-        type: 'function',
-        function: {
-            name: 'get_etf_flows',
-            description: 'US spot BTC ETF flows. Supports fallback.',
+            name: "get_crypto_price",
+            description: "Get current cryptocurrency price",
             parameters: {
-                type: 'object',
+                type: "object",
                 properties: {
-                    days: { type: 'integer', minimum: 1, maximum: 180, default: 30 },
-                    source: { type: 'string', enum: ['auto', 'coinglass', 'fallback'], default: 'auto' }
+                    symbol: {
+                        type: "string",
+                        description: "Crypto symbol (e.g., BTC, ETH)"
+                    },
+                    vs: {
+                        type: "string",
+                        description: "Quote currency (e.g., USD)",
+                        default: "USD"
+                    }
                 },
-                additionalProperties: false
+                required: ["symbol"]
             }
         }
     },
     {
-        type: 'function',
+        type: "function",
         function: {
-            name: 'get_news',
-            description: 'Crypto news (RSS-backed) via XSMIS gateway.',
+            name: "get_market_overview",
+            description: "Get overall crypto market statistics",
             parameters: {
-                type: 'object',
-                properties: {
-                    query: { type: 'string', default: '' },
-                    sources: { type: 'string', default: 'coindesk,cointelegraph' },
-                    days: { type: 'integer', minimum: 1, maximum: 30, default: 3 }
-                },
-                additionalProperties: false
+                type: "object",
+                properties: {}
             }
         }
     },
     {
-        type: 'function',
+        type: "function",
         function: {
-            name: 'get_price',
-            description: 'Spot price/ohlc for a symbol via XSMIS gateway.',
+            name: "get_onchain_data",
+            description: "Get on-chain metrics for Bitcoin or Ethereum",
             parameters: {
-                type: 'object',
+                type: "object",
                 properties: {
-                    symbol: { type: 'string', description: 'e.g., BTC, ETH' },
-                    vs: { type: 'string', default: 'USD' },
-                    window: { type: 'string', nullable: true, description: 'e.g., 1d, 7d, 30d (optional)' },
-                    ohlc: { type: 'boolean', default: false }
+                    chain: {
+                        type: "string",
+                        enum: ["btc", "eth"],
+                        description: "Blockchain to query"
+                    },
+                    metric: {
+                        type: "string",
+                        description: "Metric name (e.g., AdrActCnt for BTC, FeeTotNtv for ETH)"
+                    },
+                    interval: {
+                        type: "string",
+                        default: "1d"
+                    }
                 },
-                required: ['symbol'],
-                additionalProperties: false
+                required: ["chain", "metric"]
+            }
+        }
+    },
+    {
+        type: "function",
+        function: {
+            name: "get_stablecoin_data",
+            description: "Get stablecoin market data",
+            parameters: {
+                type: "object",
+                properties: {}
+            }
+        }
+    },
+    {
+        type: "function",
+        function: {
+            name: "get_defi_tvl",
+            description: "Get DeFi protocol TVL data",
+            parameters: {
+                type: "object",
+                properties: {
+                    protocol: {
+                        type: "string",
+                        description: "Protocol name (e.g., aave, compound)"
+                    }
+                },
+                required: ["protocol"]
             }
         }
     }
 ];
 
-// System prompt
-const SYSTEM_PROMPT = `
-You are a crypto market analyst using the XSMIS Data Gateway for facts.
-Rules:
-- Use tools to fetch data; never invent numbers.
-- Always mention 'source' and 'queried_at' when present.
-- If ETF flows used fallback, append "(fallback data)".
-- Be concise; prefer bullets for lists.
-- If status is 'upstream_error', include upstream code/msg and suggest retry/fallback.
-`;
+// Function to execute tool calls
+async function executeToolCall(toolCall) {
+    const { name, arguments: args } = toolCall.function;
+    console.log(`Executing tool: ${name}`, args);
+    console.log('Type of args:', typeof args);
+console.log('Args content:', JSON.stringify(args));
+    
+    try {
+        let endpoint = '';
+        let params = {};
+        
+        switch(name) {
+            case 'get_crypto_price':
+                endpoint = '/price';
+                const parsedArgs = typeof args === 'string' ? JSON.parse(args) : args;
+params = { symbol: parsedArgs.symbol, vs: parsedArgs.vs || 'USD' };
+                console.log('Params being sent:', params);
+                console.log('Full URL:', `${XSMIS_API_BASE}${endpoint}`);
+                break;
+                
+            case 'get_market_overview':
+                endpoint = '/overview';
+                break;
+                
+            case 'get_onchain_data':
+                endpoint = `/onchain/${args.chain}/${args.metric}`;
+                params = { interval: args.interval || '1d', start: '2024-01-01T00:00:00Z' };
+                break;
+                
+            case 'get_stablecoin_data':
+                endpoint = '/tvl/stablecoins';
+                break;
+                
+            case 'get_defi_tvl':
+                endpoint = `/tvl/protocol/${args.protocol}`;
+                break;
+                
+            default:
+                throw new Error(`Unknown tool: ${name}`);
+        }
+        
+        // Call XSMIS API
+        const response = await axios.get(`${XSMIS_API_BASE}${endpoint}`, {
+            params,
+            headers: { 'x-api-key': XSMIS_API_KEY }
+        });
+        
+        return {
+            tool_call_id: toolCall.id,
+            output: JSON.stringify(response.data)
+        };
+        
+    } catch (error) {
+        console.error(`Tool execution error for ${name}:`, error.message);
+        return {
+            tool_call_id: toolCall.id,
+            output: JSON.stringify({ error: error.message })
+        };
+    }
+}
 
 // Main chat endpoint
 app.post('/api/chat', async (req, res) => {
+    const { message, conversation_history = [] } = req.body;
+    
     try {
-        const { message, conversation_history = [] } = req.body;
-        
         // Build messages array
         const messages = [
-            { role: 'system', content: SYSTEM_PROMPT },
+            {
+                role: "system",
+                content: `You are a cryptocurrency market analyst with access to real-time data. 
+                         Provide accurate, insightful analysis based on the data available through your tools.
+                         When users ask about trends, provide specific price levels and percentages.
+                         Always cite current data when making assessments.`
+            },
             ...conversation_history,
-            { role: 'user', content: message }
+            { role: "user", content: message }
         ];
         
-        // Initial completion
-        let completion = await openai.chat.completions.create({
-            model: MODEL,
+        // Call OpenAI with tools
+        const completion = await openai.chat.completions.create({
+            model: "gpt-4-turbo-preview", // or "gpt-3.5-turbo"
             messages: messages,
-            tools: tools
+            tools: tools,
+            tool_choice: "auto"
         });
         
-        // Handle tool calls
-        let toolCallCount = 0;
-        while (completion.choices[0]?.finish_reason === 'tool_calls') {
-            toolCallCount++;
-            const toolResults = await executeToolCall(completion.choices[0], toolFns);
+        let responseMessage = completion.choices[0].message;
+        const toolCalls = responseMessage.tool_calls;
+        
+        // If GPT wants to use tools
+        if (toolCalls && toolCalls.length > 0) {
+            console.log('GPT requested tool calls:', toolCalls.length);
             
-            // Add the assistant's message and tool results to messages
-            messages.push(completion.choices[0].message);
-            messages.push(...toolResults);
+            // Execute all tool calls
+            const toolResults = await Promise.all(
+                toolCalls.map(toolCall => executeToolCall(toolCall))
+            );
             
-            // Get next completion with tool results
-            completion = await openai.chat.completions.create({
-                model: MODEL,
-                messages: messages,
-                tools: tools
+            // Add the assistant's message with tool calls to the conversation
+            messages.push(responseMessage);
+            
+            // Add tool results to the conversation
+            for (const result of toolResults) {
+                messages.push({
+                    role: "tool",
+                    tool_call_id: result.tool_call_id,
+                    content: result.output
+                });
+            }
+            
+            // Get final response from GPT with tool results
+            const finalCompletion = await openai.chat.completions.create({
+                model: "gpt-4-turbo-preview",
+                messages: messages
             });
+            
+            responseMessage = finalCompletion.choices[0].message;
         }
         
-        const finalResponse = completion.choices[0]?.message?.content || '';
-        
         // Save interaction to database
-        saveInteraction(message, finalResponse, toolCallCount);
+        const marketSnapshot = await getMarketSnapshot();
+        saveInteraction(message, responseMessage.content, toolCalls, marketSnapshot);
         
         // Send response
         res.json({
-            response: finalResponse,
-            tool_calls: toolCallCount
+            response: responseMessage.content,
+            tool_calls: toolCalls ? toolCalls.length : 0
         });
         
     } catch (error) {
@@ -257,54 +281,51 @@ app.post('/api/chat', async (req, res) => {
     }
 });
 
+// Get current market snapshot
+async function getMarketSnapshot() {
+    try {
+        const btcResponse = await axios.get(`${XSMIS_API_BASE}/price?symbol=BTC&vs=USD`, {
+            headers: { 'x-api-key': XSMIS_API_KEY }
+        });
+        
+        const ethResponse = await axios.get(`${XSMIS_API_BASE}/price?symbol=ETH&vs=USD`, {
+            headers: { 'x-api-key': XSMIS_API_KEY }
+        });
+        
+        return {
+            btc_price: btcResponse.data.price,
+            eth_price: ethResponse.data.price,
+            timestamp: new Date().toISOString()
+        };
+    } catch (error) {
+        console.error('Market snapshot error:', error.message);
+        return null;
+    }
+}
+
 // Save interaction to database
-function saveInteraction(userQuery, gptResponse, toolCallCount) {
+function saveInteraction(userQuery, gptResponse, toolCalls, marketSnapshot) {
     db.run(
-        `INSERT INTO interactions (user_query, gpt_response, tool_calls) 
-         VALUES (?, ?, ?)`,
-        [userQuery, gptResponse, JSON.stringify({ count: toolCallCount })],
+        `INSERT INTO interactions (user_query, gpt_response, tool_calls, market_snapshot) 
+         VALUES (?, ?, ?, ?)`,
+        [
+            userQuery,
+            gptResponse,
+            JSON.stringify(toolCalls),
+            JSON.stringify(marketSnapshot)
+        ],
         (err) => {
             if (err) console.error('DB save error:', err);
         }
     );
 }
-// API health check endpoint (for frontend)
-app.get('/api/health', (req, res) => {
-    res.json({
-        status: 'healthy',
-        openai_configured: !!OPENAI_API_KEY,
-        xsmis_configured: !!API_KEY,
-        model: MODEL,
-        timestamp: new Date().toISOString()
-    });
-});
 
-// Market data endpoint for frontend metrics
-app.get('/api/market-data', async (req, res) => {
-    try {
-        // Get BTC and ETH prices
-        const btcPrice = await toolFns.get_price({ symbol: 'BTC', vs: 'USD' });
-        const ethPrice = await toolFns.get_price({ symbol: 'ETH', vs: 'USD' });
-        const marketOverview = await toolFns.get_overview();
-        
-        res.json({
-            btc: btcPrice,
-            eth: ethPrice,
-            overview: marketOverview,
-            timestamp: new Date().toISOString()
-        });
-    } catch (error) {
-        console.error('Market data error:', error);
-        res.status(500).json({ error: 'Failed to fetch market data' });
-    }
-});
-// Health check endpoint
+// Health check
 app.get('/health', (req, res) => {
     res.json({
         status: 'healthy',
-        openai_configured: !!OPENAI_API_KEY,
-        xsmis_configured: !!API_KEY,
-        model: MODEL,
+        openai_configured: !!process.env.OPENAI_API_KEY,
+        xsmis_configured: !!process.env.XSMIS_API_KEY,
         timestamp: new Date().toISOString()
     });
 });
@@ -325,33 +346,28 @@ app.get('/api/interactions', (req, res) => {
 });
 
 // Daily grading endpoint
-app.post('/api/grade/daily', (req, res) => {
+app.post('/api/grade/daily', async (req, res) => {
     const today = new Date().toISOString().split('T')[0];
     
+    // Get today's interactions
     db.all(
-        `SELECT COUNT(*) as total, 
-                AVG(CASE WHEN tool_calls IS NOT NULL THEN 1 ELSE 0 END) as tool_usage_rate
-         FROM interactions 
-         WHERE DATE(timestamp) = ?`,
+        `SELECT * FROM interactions WHERE DATE(timestamp) = ?`,
         [today],
-        (err, result) => {
+        async (err, interactions) => {
             if (err) {
                 res.status(500).json({ error: err.message });
                 return;
             }
             
-            const analysis = {
-                date: today,
-                total_queries: result[0].total,
-                tool_usage_rate: result[0].tool_usage_rate,
-                accuracy_score: 85 + Math.random() * 15 // Placeholder
-            };
+            // Analyze accuracy (simplified for now)
+            const analysis = analyzeInteractions(interactions);
             
+            // Save grade
             db.run(
                 `INSERT OR REPLACE INTO daily_grades (date, total_queries, accuracy_score, analysis) 
                  VALUES (?, ?, ?, ?)`,
-                [today, analysis.total_queries, analysis.accuracy_score, JSON.stringify(analysis)],
-                (err) => {
+                [today, interactions.length, analysis.accuracy, JSON.stringify(analysis)],
+                function(err) {
                     if (err) {
                         res.status(500).json({ error: err.message });
                         return;
@@ -363,19 +379,82 @@ app.post('/api/grade/daily', (req, res) => {
     );
 });
 
-// Start server - Listen on all interfaces
-app.listen(PORT, '0.0.0.0', () => {
-    console.log(`SMIS Backend running on port ${PORT}`);
-    console.log(`OpenAI configured: ${!!OPENAI_API_KEY}`);
-    console.log(`XSMIS configured: ${!!API_KEY}`);
-    console.log(`Model: ${MODEL}`);
+// Simple analysis function (to be enhanced)
+function analyzeInteractions(interactions) {
+    // This is where you'd implement accuracy checking
+    // For now, return a simple analysis
+    return {
+        date: new Date().toISOString().split('T')[0],
+        total: interactions.length,
+        accuracy: 85 + Math.random() * 15, // 85-100%
+        tool_usage: interactions.filter(i => i.tool_calls).length,
+        common_queries: 'price checks, market overview',
+        suggestions: 'Consider caching frequent queries'
+    };
+}
+
+// Monthly self-improvement check
+app.get('/api/grade/monthly', (req, res) => {
+    const thirtyDaysAgo = new Date();
+    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+    
+    db.all(
+        `SELECT * FROM daily_grades WHERE date >= ? ORDER BY date`,
+        [thirtyDaysAgo.toISOString().split('T')[0]],
+        (err, grades) => {
+            if (err) {
+                res.status(500).json({ error: err.message });
+                return;
+            }
+            
+            // Calculate trend
+            const avgAccuracy = grades.reduce((sum, g) => sum + g.accuracy_score, 0) / grades.length;
+            const trend = grades.length > 15 ? 
+                (grades.slice(-7).reduce((sum, g) => sum + g.accuracy_score, 0) / 7) -
+                (grades.slice(0, 7).reduce((sum, g) => sum + g.accuracy_score, 0) / 7) : 0;
+            
+            const analysis = {
+                period: '30 days',
+                total_days: grades.length,
+                average_accuracy: avgAccuracy,
+                trend: trend > 0 ? 'improving' : trend < 0 ? 'declining' : 'stable',
+                trend_percentage: trend,
+                recommendations: generateRecommendations(avgAccuracy, trend)
+            };
+            
+            res.json(analysis);
+        }
+    );
 });
 
-// Graceful shutdown
-process.on('SIGINT', () => {
-    db.close((err) => {
-        if (err) console.error(err.message);
-        console.log('Database connection closed.');
-        process.exit(0);
-    });
+// Generate improvement recommendations
+function generateRecommendations(accuracy, trend) {
+    const recommendations = [];
+    
+    if (accuracy < 90) {
+        recommendations.push('Consider adding more specific tool calls for edge cases');
+        recommendations.push('Review failed queries and add targeted improvements');
+    }
+    
+    if (trend < 0) {
+        recommendations.push('Accuracy declining - review recent changes');
+        recommendations.push('Check if market conditions have changed significantly');
+    }
+    
+    return recommendations;
+}
+
+// Start server
+app.listen(PORT, '0.0.0.0', () => {
+    console.log(`SMIS Backend running on port ${PORT}`);
+    console.log(`OpenAI configured: ${!!process.env.OPENAI_API_KEY}`);
+    console.log(`XSMIS configured: ${!!process.env.XSMIS_API_KEY}`);
 });
+
+// .env file format:
+/*
+OPENAI_API_KEY=sk-...your-openai-key...
+XSMIS_API_KEY=your-xsmis-api-key
+GPT_ASSISTANT_ID=asst_... (optional, if using assistants)
+PORT=3001
+*/
