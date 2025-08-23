@@ -1,44 +1,54 @@
-# Dependencies
-node_modules/
+#!/bin/bash
 
-# Environment variables (CRITICAL - contains API keys)
-.env
+# SMIS Server Production Setup Script
+# Run with: chmod +x setup.sh && ./setup.sh
 
-# Database files
-*.db
-smis_data.db
+echo "🚀 Setting up SMIS Server..."
 
-# Logs
-*.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
+# Check if Node.js is installed
+if ! command -v node &> /dev/null; then
+    echo "❌ Node.js is not installed. Please install Node.js first."
+    exit 1
+fi
 
-# Runtime data
-pids
-*.pid
-*.seed
-*.pid.lock
+# Check if npm is installed
+if ! command -v npm &> /dev/null; then
+    echo "❌ npm is not installed. Please install npm first."
+    exit 1
+fi
 
-# Backup files
-*.backup
-server.js.backup
+# Install dependencies
+echo "📦 Installing dependencies..."
+npm install
 
-# OS generated files
-.DS_Store
-.DS_Store?
-._*
-.Spotlight-V100
-.Trashes
-ehthumbs.db
-Thumbs.db
+# Check if PM2 is installed globally
+if ! command -v pm2 &> /dev/null; then
+    echo "📦 Installing PM2 globally..."
+    sudo npm install -g pm2
+fi
 
-# IDE files
-.vscode/
-.idea/
-*.swp
-*.swo
+# Create .env from example if it doesn't exist
+if [ ! -f .env ]; then
+    echo "📝 Creating .env file from example..."
+    cp .env.example .env
+    echo "⚠️  Please edit .env file with your actual API keys before starting the server!"
+    echo "   nano .env"
+    echo ""
+fi
 
-# Temporary files
-*.tmp
-*.temp
+# Set proper permissions
+echo "🔐 Setting file permissions..."
+chmod 600 .env 2>/dev/null || echo "⚠️  .env file not found - create it from .env.example"
+chmod +x setup.sh
+
+echo "✅ Setup complete!"
+echo ""
+echo "Next steps:"
+echo "1. Edit your .env file: nano .env"
+echo "2. Add your API keys (OpenAI and XSMIS)"
+echo "3. Start the server: pm2 start server.js --name smis-backend-new"
+echo "4. Save PM2 config: pm2 save"
+echo "5. Enable PM2 startup: pm2 startup"
+echo ""
+echo "Health check: curl http://localhost:3001/health"
+echo "View logs: pm2 logs smis-backend-new"
