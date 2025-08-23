@@ -145,6 +145,9 @@ const tools = [
 // Function to execute tool calls
 async function executeToolCall(toolCall) {
     const { name, arguments: args } = toolCall.function;
+ 
+    const parsedArgs = typeof args === 'string' ? JSON.parse(args) : args;
+
     console.log(`Executing tool: ${name}`, args);
     console.log('Type of args:', typeof args);
 console.log('Args content:', JSON.stringify(args));
@@ -156,7 +159,7 @@ console.log('Args content:', JSON.stringify(args));
         switch(name) {
             case 'get_crypto_price':
                 endpoint = '/price';
-                const parsedArgs = typeof args === 'string' ? JSON.parse(args) : args;
+                
 params = { symbol: parsedArgs.symbol, vs: parsedArgs.vs || 'USD' };
                 console.log('Params being sent:', params);
                 console.log('Full URL:', `${XSMIS_API_BASE}${endpoint}`);
@@ -165,12 +168,10 @@ params = { symbol: parsedArgs.symbol, vs: parsedArgs.vs || 'USD' };
             case 'get_market_overview':
                 endpoint = '/overview';
                 break;
-                
             case 'get_onchain_data':
-                endpoint = `/onchain/${args.chain}/${args.metric}`;
-                params = { interval: args.interval || '1d', start: '2024-01-01T00:00:00Z' };
+                endpoint = `/onchain/${parsedArgs.chain}/${parsedArgs.metric}`;
+                params = { interval: parsedArgs.interval || '1d', start: '2024-01-01T00:00:00Z' };
                 break;
-                
             case 'get_stablecoin_data':
                 endpoint = '/tvl/stablecoins';
                 break;
@@ -181,8 +182,8 @@ params = { symbol: parsedArgs.symbol, vs: parsedArgs.vs || 'USD' };
                 
             default:
                 throw new Error(`Unknown tool: ${name}`);
-        }
-        
+          }
+         
         // Call XSMIS API
         const response = await axios.get(`${XSMIS_API_BASE}${endpoint}`, {
             params,
