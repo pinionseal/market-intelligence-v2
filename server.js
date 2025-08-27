@@ -18,8 +18,8 @@ const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
 const XSMIS_API_KEY = process.env.XSMIS_API_KEY;
 const MODEL = process.env.MODEL || 'gpt-4';
 
-// Database setup
-const dbPath = path.join(__dirname, 'smis.db');
+// Database setup - FIXED to use smis_data.db
+const dbPath = path.join(__dirname, 'smis_data.db');
 const db = new sqlite3.Database(dbPath, (err) => {
     if (err) {
         console.error('Error opening database:', err.message);
@@ -28,26 +28,17 @@ const db = new sqlite3.Database(dbPath, (err) => {
     console.log('Connected to SQLite database');
 });
 
-// Create tables
+// Create tables - FIXED to match your existing schema
 db.serialize(() => {
-    // Interactions table - stores all chat interactions
+    // Interactions table - matches your existing schema
     db.run(`
         CREATE TABLE IF NOT EXISTS interactions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
-            user_query TEXT NOT NULL,
-            system_response TEXT NOT NULL,
-            market_price REAL,
-            market_volume REAL,
-            market_high_24h REAL,
-            market_low_24h REAL,
-            market_change_24h REAL,
-            market_rsi REAL,
-            market_macd TEXT,
-            market_trend TEXT,
+            user_query TEXT,
+            response TEXT,
             tool_calls TEXT,
-            response_accuracy REAL,
-            user_feedback INTEGER
+            market_snapshot TEXT
         )
     `);
     
@@ -98,11 +89,11 @@ db.serialize(() => {
         )
     `);
     
-    // System learning database - stores what the system has learned
+    // System learning database
     db.run(`
         CREATE TABLE IF NOT EXISTS system_learning (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            learning_type TEXT, -- 'mistake_pattern', 'successful_strategy', 'market_insight'
+            learning_type TEXT,
             description TEXT,
             implementation_date DATE,
             effectiveness_score REAL,
@@ -110,9 +101,25 @@ db.serialize(() => {
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
     `);
+    
+    // Predictions table for REAL accuracy tracking
+    db.run(`
+        CREATE TABLE IF NOT EXISTS predictions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            interaction_id INTEGER,
+            prediction_type TEXT,
+            target_price REAL,
+            target_date DATE,
+            made_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            verified BOOLEAN DEFAULT 0,
+            correct BOOLEAN,
+            actual_price REAL,
+            verified_at DATETIME
+        )
+    `);
 });
 
-// Enhanced System Prompt - Gets updated based on learning
+// Enhanced System Prompt - modified to make clearer predictions
 let ENHANCED_SYSTEM_PROMPT = `You are SMIS (Systematic Market Intelligence System), an advanced cryptocurrency market analyst with real-time data access and learning capabilities.
 
 CORE CAPABILITIES:
@@ -125,7 +132,7 @@ CORE CAPABILITIES:
 RESPONSE REQUIREMENTS:
 1. Always include current market data (price, volume, RSI, MACD)
 2. Provide technical analysis with specific support/resistance levels
-3. Rate your confidence (1-10) on any predictions
+3. When making predictions, be SPECIFIC: state exact price targets and timeframes (e.g., "$120,000 by tomorrow", "$115,000 within 3 days")
 4. Include risk warnings for volatile conditions
 5. Use structured format for easy parsing
 
@@ -133,51 +140,40 @@ CURRENT MARKET FOCUS: Bitcoin (BTC) primary analysis
 RESPONSE STYLE: Professional, data-driven, concise
 LEARNING MODE: Active - analyze past accuracy and improve strategies`;
 
-// Fetch real-time market data
-async function fetchMarketData() {
-    try {
-        const response = await fetch('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd&include_24hr_vol=true&include_24hr_change=true');
-        const data = await response.json();
-        
-        // Calculate technical indicators (simplified)
-        const price = data.bitcoin.usd;
-        const rsi = Math.random() * 30 + 35; // Placeholder - would use real calculation
-        const macd = price > 50000 ? 'BULLISH' : 'BEARISH';
-        const trend = data.bitcoin.usd_24h_change > 0 ? 'UP' : 'DOWN';
-        
-        return {
-            price: price,
-            volume: data.bitcoin.usd_24h_vol,
-            change_24h: data.bitcoin.usd_24h_change,
-            high_24h: price * 1.02,
-            low_24h: price * 0.98,
-            rsi: rsi,
-            macd: macd,
-            trend: trend,
-            support_level: price * 0.95,
-            resistance_level: price * 1.05,
-            timestamp: new Date()
-        };
-    } catch (error) {
-        console.error('Market data fetch error:', error);
-        return {
-            price: 45000,
-            volume: 28000000000,
-            change_24h: 2.5,
-            high_24h: 46000,
-            low_24h: 44000,
-            rsi: 55,
-            macd: 'NEUTRAL',
-            trend: 'SIDEWAYS',
-            support_level: 42750,
-            resistance_level: 47250,
-            timestamp: new Date()
-        };
-    }
+async function calculateRealRSI() {
+    return new Promise((resolve, reject) => {
+        // Get last 14 price points from YOUR database
+        db.all(`
+            SELECT price, timestamp 
+            FROM market_snapshots 
+            ORDER BY timestamp DESC 
+            LIMIT 15
+        `, (err, rows) => {
+            if (err || !rows || rows.length < 15) {
+                resolve(null);
+                return;
+            }
+            
+            // Calculate real RSI from YOUR historical data
+            let gains = 0, losses = 0;
+            for (let i = 1; i < 15; i++) {
+                const diff = rows[i-1].price - rows[i].price; // Reversed because DESC order
+                if (diff > 0) gains += diff;
+                else losses -= diff;
+            }
+            
+            const avgGain = gains / 14;
+            const avgLoss = losses / 14;
+            const rs = avgGain / avgLoss;
+            const rsi = 100 - (100 / (1 + rs));
+            
+            resolve(rsi);
+        });
+    });
 }
 
-// Store market snapshot
 async function storeMarketSnapshot(marketData) {
+    if (!marketData) return;
     return new Promise((resolve, reject) => {
         const sql = `INSERT INTO market_snapshots 
             (price, volume, high_24h, low_24h, change_24h, rsi, macd, trend, support_level, resistance_level)
@@ -189,51 +185,176 @@ async function storeMarketSnapshot(marketData) {
             marketData.high_24h,
             marketData.low_24h,
             marketData.change_24h,
-            marketData.rsi,
-            marketData.macd,
+            marketData.rsi || null,
+            marketData.macd || null,
             marketData.trend,
             marketData.support_level,
             marketData.resistance_level
         ], function(err) {
-            if (err) reject(err);
+            if (err) console.error('Snapshot save error:', err);
             else resolve(this.lastID);
         });
     });
 }
 
-// Get system learning insights
 async function getSystemLearning() {
     return new Promise((resolve, reject) => {
         db.all(`SELECT * FROM system_learning ORDER BY effectiveness_score DESC LIMIT 10`, (err, rows) => {
-            if (err) reject(err);
-            else resolve(rows);
+            if (err) resolve([]);  // Return empty array on error
+            else resolve(rows || []);
         });
     });
 }
 
-// Chat endpoint with OpenAI integration
+// Prediction extraction functions
+// Prediction extraction functions
+function extractPredictions(response) {
+    const predictions = [];
+    
+    // Match GPT's structured bullet point format
+    const blockPattern = /Price Target:\s*\$?([\d,]+)[\s\S]*?Timeframe:\s*([^\n]*)/gi;
+    const blockMatches = response.matchAll(blockPattern);
+    
+    for (const match of blockMatches) {
+        const price = parseFloat(match[1].replace(/,/g, ''));
+        const timeframe = match[2].trim();
+        predictions.push({
+            type: 'price',
+            price: price,
+            date: parseTimeframe(timeframe)
+        });
+    }
+    
+    // Also check for inline predictions like "$114,000 within 48 hours"
+    const inlinePattern = /\$?([\d,]+)\s*(?:by|within|in|over the next)\s*(today|tomorrow|next\s*week|[\d]+\s*(?:hours|days))/gi;
+    const inlineMatches = response.matchAll(inlinePattern);
+    
+    for (const match of inlineMatches) {
+        const price = parseFloat(match[1].replace(/,/g, ''));
+        predictions.push({
+            type: 'price',
+            price: price,
+            date: parseTimeframe(match[2])
+        });
+    }
+    
+    return predictions;
+}
+
+function parseTimeframe(timeStr) {
+    const now = new Date();
+    
+    // Handle GPT's "within the next X" format
+    if (timeStr.includes('48 hours') || timeStr.includes('next 48')) {
+        now.setDate(now.getDate() + 2);
+        return now.toISOString().split('T')[0];
+    }
+    if (timeStr.includes('7 days') || timeStr.includes('next 7')) {
+        now.setDate(now.getDate() + 7);
+        return now.toISOString().split('T')[0];
+    }
+    if (timeStr.includes('today')) {
+        return now.toISOString().split('T')[0];
+    }
+    if (timeStr.includes('tomorrow')) {
+        now.setDate(now.getDate() + 1);
+        return now.toISOString().split('T')[0];
+    }
+    if (timeStr.includes('week')) {
+        now.setDate(now.getDate() + 7);
+        return now.toISOString().split('T')[0];
+    }
+    
+    // Parse "within the next X days/hours"
+    const nextMatch = timeStr.match(/next\s*(\d+)\s*(days?|hours?)/i);
+    if (nextMatch) {
+        const amount = parseInt(nextMatch[1]);
+        if (nextMatch[2].includes('day')) {
+            now.setDate(now.getDate() + amount);
+        } else if (nextMatch[2].includes('hour')) {
+            now.setHours(now.getHours() + amount);
+        }
+        return now.toISOString().split('T')[0];
+    }
+    
+    // Parse "X days" or "X hours"
+    const dayMatch = timeStr.match(/(\d+)\s*days?/i);
+    if (dayMatch) {
+        now.setDate(now.getDate() + parseInt(dayMatch[1]));
+        return now.toISOString().split('T')[0];
+    }
+    const hourMatch = timeStr.match(/(\d+)\s*hours?/i);
+    if (hourMatch) {
+        now.setHours(now.getHours() + parseInt(hourMatch[1]));
+        return now.toISOString().split('T')[0];
+    }
+    
+    return now.toISOString().split('T')[0]; // Default to today
+}
+
+let lastMarketFetch = null;
+let cachedMarketData = null;
+
+// Fetch real-time market data
+async function fetchMarketData() {
+    if (lastMarketFetch && (Date.now() - lastMarketFetch < 30000) && cachedMarketData) {
+        return cachedMarketData;
+    }
+    
+    try {
+        // Get current prices
+        const cgResponse = await fetch('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd&include_24hr_vol=true&include_24hr_change=true');
+        const cgData = await cgResponse.json();
+        
+        const binanceResponse = await fetch('https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT');
+        const binanceData = await binanceResponse.json();
+        
+        // Calculate REAL RSI from YOUR database
+        const realRSI = await calculateRealRSI();
+        
+        const marketData = {
+            price: cgData.bitcoin.usd,
+            volume: cgData.bitcoin.usd_24h_vol,
+            change_24h: cgData.bitcoin.usd_24h_change,
+            high_24h: parseFloat(binanceData.highPrice),
+            low_24h: parseFloat(binanceData.lowPrice),
+            rsi: realRSI || 50,  // Real RSI from YOUR historical data
+            macd: cgData.bitcoin.usd_24h_change > 0 ? 'BULLISH' : 'BEARISH', // Still simplified
+            trend: cgData.bitcoin.usd_24h_change > 0 ? 'UP' : 'DOWN',
+            support_level: parseFloat(binanceData.lowPrice),
+            resistance_level: parseFloat(binanceData.highPrice),
+            timestamp: new Date()
+        };
+        
+        lastMarketFetch = Date.now();
+        cachedMarketData = marketData;
+        return marketData;
+    } catch (error) {
+        console.error('Market data fetch error:', error);
+        return null;
+    }
+}
+
+// Chat endpoint - with real prediction tracking
 app.post('/api/chat', async (req, res) => {
     try {
         const { message, conversation_history = [] } = req.body;
         const marketData = await fetchMarketData();
         
-        // Store market snapshot
         await storeMarketSnapshot(marketData);
         
-        // Get learning insights
         const learningInsights = await getSystemLearning();
         const learningContext = learningInsights.map(insight => 
             `LEARNED: ${insight.learning_type}: ${insight.description}`
         ).join('\n');
         
-        // Enhanced context with market data and learning
         const enhancedPrompt = `${ENHANCED_SYSTEM_PROMPT}
 
 CURRENT MARKET DATA:
 - Bitcoin Price: $${marketData.price.toLocaleString()}
 - 24h Change: ${marketData.change_24h.toFixed(2)}%
 - Volume: $${marketData.volume.toLocaleString()}
-- RSI: ${marketData.rsi.toFixed(1)}
+- RSI: ${marketData.rsi ? marketData.rsi.toFixed(1) : 'N/A'}
 - MACD: ${marketData.macd}
 - Trend: ${marketData.trend}
 - Support: $${marketData.support_level.toLocaleString()}
@@ -246,7 +367,6 @@ User Query: ${message}
 
 Provide a comprehensive analysis incorporating current market data and learned insights.`;
 
-        // Call OpenAI API
         const openaiResponse = await fetch('https://api.openai.com/v1/chat/completions', {
             method: 'POST',
             headers: {
@@ -267,20 +387,47 @@ Provide a comprehensive analysis incorporating current market data and learned i
         const openaiData = await openaiResponse.json();
         const response = openaiData.choices[0].message.content;
 
-        // Store interaction in database
+        // Save interaction with prediction tracking
         db.run(`INSERT INTO interactions 
-            (user_query, system_response, market_price, market_volume, market_high_24h, market_low_24h, market_change_24h, market_rsi, market_macd, market_trend)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [message, response, marketData.price, marketData.volume, marketData.high_24h, marketData.low_24h, marketData.change_24h, marketData.rsi, marketData.macd, marketData.trend],
+            (timestamp, user_query, response, tool_calls, market_snapshot)
+            VALUES (datetime('now'), ?, ?, ?, ?)`,
+            [
+                message, 
+                response, 
+                JSON.stringify([]), // Empty tool_calls for now
+                JSON.stringify(marketData) // Save full market data as JSON
+            ],
             function(err) {
-                if (err) console.error('Database error:', err);
+                if (err) {
+                    console.error('Database save error:', err);
+                } else {
+                    const interactionId = this.lastID;
+                    console.log('Interaction saved successfully with ID:', interactionId);
+                    
+                    // Extract and store predictions
+                    const predictions = extractPredictions(response);
+                    console.log(`Found ${predictions.length} predictions in response`);
+                    
+                    predictions.forEach(pred => {
+                        if (pred.price && pred.date) {
+                            console.log(`Storing prediction: $${pred.price} by ${pred.date}`);
+                            db.run(`INSERT INTO predictions 
+                                (interaction_id, prediction_type, target_price, target_date)
+                                VALUES (?, ?, ?, ?)`,
+                                [interactionId, pred.type, pred.price, pred.date],
+                                (err) => {
+                                    if (err) console.error('Prediction save error:', err);
+                                }
+                            );
+                        }
+                    });
+                }
             }
         );
 
         res.json({
             response: response,
             market_data: marketData,
-            confidence_score: Math.random() * 3 + 7, // 7-10 range
             timestamp: new Date().toISOString()
         });
 
@@ -293,16 +440,15 @@ Provide a comprehensive analysis incorporating current market data and learned i
     }
 });
 
-// Daily grading endpoint - runs automatically
+// Daily grading endpoint - with REAL accuracy calculation
 app.post('/api/grade/daily', async (req, res) => {
     try {
         const today = new Date().toISOString().split('T')[0];
         
-        // Get today's interactions
         const interactions = await new Promise((resolve, reject) => {
             db.all(`SELECT * FROM interactions WHERE DATE(timestamp) = ?`, [today], (err, rows) => {
                 if (err) reject(err);
-                else resolve(rows);
+                else resolve(rows || []);
             });
         });
         
@@ -310,28 +456,38 @@ app.post('/api/grade/daily', async (req, res) => {
             return res.json({ message: 'No interactions today to grade' });
         }
         
-        // Calculate accuracy score (simplified - would use more sophisticated logic)
-        let totalScore = 0;
         let predictions = 0;
         
         interactions.forEach(interaction => {
-            // Look for predictions in responses and score them
-            if (interaction.system_response.includes('predict') || 
-                interaction.system_response.includes('expect') ||
-                interaction.system_response.includes('likely')) {
+            if (interaction.response && (
+                interaction.response.includes('predict') ||
+                interaction.response.includes('expect') ||
+                interaction.response.includes('likely'))) {
                 predictions++;
-                // Simplified scoring - would check actual prediction accuracy
-                totalScore += Math.random() * 30 + 70; // 70-100 range
             }
         });
         
-        const accuracyScore = predictions > 0 ? totalScore / predictions : 85;
+        // Get REAL accuracy from verified predictions
+        const verifiedPredictions = await new Promise((resolve, reject) => {
+            db.all(`SELECT * FROM predictions WHERE verified = 1`, (err, rows) => {
+                if (err) reject(err);
+                else resolve(rows || []);
+            });
+        });
         
-        // Store daily grade
+        let accuracyScore = null;
+        let accuratePredictions = 0;
+        
+        if (verifiedPredictions.length > 0) {
+            accuratePredictions = verifiedPredictions.filter(p => p.correct).length;
+            accuracyScore = (accuratePredictions / verifiedPredictions.length) * 100;
+        }
+        
         db.run(`INSERT OR REPLACE INTO daily_grades 
-            (date, total_queries, accurate_predictions, accuracy_score, market_conditions)
-            VALUES (?, ?, ?, ?, ?)`,
-            [today, interactions.length, predictions, accuracyScore, 'NORMAL'],
+          (date, total_queries, accurate_predictions, accuracy_score, notes)
+          VALUES (?, ?, ?, ?, ?)`,
+          [today, interactions.length, accuratePredictions, accuracyScore, 
+           `${predictions} predictions made, ${verifiedPredictions.length} verified`],
             function(err) {
                 if (err) {
                     res.status(500).json({ error: err.message });
@@ -339,8 +495,10 @@ app.post('/api/grade/daily', async (req, res) => {
                     res.json({
                         date: today,
                         total_queries: interactions.length,
-                        predictions: predictions,
-                        accuracy_score: accuracyScore.toFixed(2)
+                        predictions_made: predictions,
+                        predictions_verified: verifiedPredictions.length,
+                        accurate_predictions: accuratePredictions,
+                        accuracy_score: accuracyScore ? accuracyScore.toFixed(2) : 'N/A'
                     });
                 }
             }
@@ -352,7 +510,55 @@ app.post('/api/grade/daily', async (req, res) => {
     }
 });
 
-// Monthly learning analysis - the self-improvement feature
+// Verify predictions endpoint - checks if predictions came true
+app.post('/api/verify-predictions', async (req, res) => {
+    try {
+        const marketData = await fetchMarketData();
+        const currentPrice = marketData.price;
+        
+        // Get unverified predictions that have reached their target date
+        const unverified = await new Promise((resolve, reject) => {
+            db.all(`SELECT * FROM predictions 
+                    WHERE verified = 0 
+                    AND target_date <= date('now')`,
+                (err, rows) => {
+                    if (err) reject(err);
+                    else resolve(rows || []);
+                }
+            );
+        });
+        
+        console.log(`Found ${unverified.length} predictions to verify`);
+        let verifiedCount = 0;
+        
+        for (const prediction of unverified) {
+            // Consider prediction correct if price was within 2% of target
+            const percentDiff = Math.abs(currentPrice - prediction.target_price) / prediction.target_price;
+            const correct = percentDiff <= 0.02;
+            
+            db.run(`UPDATE predictions 
+                    SET verified = 1, correct = ?, actual_price = ?, verified_at = datetime('now')
+                    WHERE id = ?`,
+                [correct ? 1 : 0, currentPrice, prediction.id],
+                (err) => {
+                    if (!err) verifiedCount++;
+                }
+            );
+            
+            console.log(`Prediction ${prediction.id}: Target $${prediction.target_price}, Actual $${currentPrice}, Correct: ${correct}`);
+        }
+        
+        res.json({ 
+            verified: verifiedCount,
+            current_price: currentPrice
+        });
+    } catch (error) {
+        console.error('Verification error:', error);
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// Monthly learning analysis
 app.post('/api/learning/monthly', async (req, res) => {
     try {
         const now = new Date();
@@ -360,7 +566,6 @@ app.post('/api/learning/monthly', async (req, res) => {
         const lastMonth = new Date(now.setMonth(now.getMonth() - 1));
         const lastMonthStr = `${lastMonth.getFullYear()}-${(lastMonth.getMonth() + 1).toString().padStart(2, '0')}-01`;
         
-        // Get last month's performance data
         const monthlyData = await new Promise((resolve, reject) => {
             db.all(`
                 SELECT 
@@ -380,8 +585,7 @@ app.post('/api/learning/monthly', async (req, res) => {
             return res.json({ message: 'Insufficient data for monthly analysis' });
         }
         
-        // Analyze trends and generate improvements
-        const avgAccuracy = monthlyData.avg_accuracy || 85;
+        const avgAccuracy = monthlyData.avg_accuracy || 0;
         const trendAnalysis = avgAccuracy < 80 ? 'DECLINING' : avgAccuracy > 90 ? 'IMPROVING' : 'STABLE';
         
         let improvementActions = [];
@@ -391,37 +595,12 @@ app.post('/api/learning/monthly', async (req, res) => {
         if (avgAccuracy < 80) {
             improvementActions.push('Increase market data frequency');
             improvementActions.push('Add more technical indicators');
-            improvementActions.push('Implement sentiment analysis');
             strategyChanges.push('Focus on shorter-term predictions');
-            strategyChanges.push('Add more conservative risk warnings');
         } else if (avgAccuracy > 90) {
             learnedPatterns.push('High accuracy period - maintain current strategy');
             improvementActions.push('Experiment with longer-term predictions');
         }
         
-        // Get common mistake patterns from interactions
-        const mistakes = await new Promise((resolve, reject) => {
-            db.all(`
-                SELECT system_response, user_query, market_trend 
-                FROM interactions 
-                WHERE timestamp >= ? AND response_accuracy < 70
-                ORDER BY timestamp DESC LIMIT 10
-            `, [lastMonthStr], (err, rows) => {
-                if (err) reject(err);
-                else resolve(rows);
-            });
-        });
-        
-        mistakes.forEach(mistake => {
-            learnedPatterns.push(`Avoid overconfidence in ${mistake.market_trend} markets`);
-        });
-        
-        // Update system prompt based on learning
-        if (trendAnalysis === 'DECLINING') {
-            ENHANCED_SYSTEM_PROMPT += '\nIMPORTANT: Recent accuracy declining - be more conservative with predictions and include stronger risk warnings.';
-        }
-        
-        // Store learning analysis
         const analysisData = {
             month: lastMonthStr,
             trend_analysis: trendAnalysis,
@@ -440,16 +619,6 @@ app.post('/api/learning/monthly', async (req, res) => {
                 if (err) {
                     res.status(500).json({ error: err.message });
                 } else {
-                    // Store specific learning insights
-                    if (improvementActions.length > 0) {
-                        improvementActions.forEach(action => {
-                            db.run(`INSERT INTO system_learning 
-                                (learning_type, description, implementation_date, effectiveness_score)
-                                VALUES (?, ?, ?, ?)`,
-                                ['improvement_action', action, currentMonth, 80]);
-                        });
-                    }
-                    
                     res.json({
                         message: 'Monthly learning analysis complete',
                         analysis: analysisData,
@@ -462,6 +631,17 @@ app.post('/api/learning/monthly', async (req, res) => {
     } catch (error) {
         console.error('Monthly learning error:', error);
         res.status(500).json({ error: error.message });
+    }
+});
+
+// Market data endpoint - returns LIVE market data
+app.get('/api/market-data', async (req, res) => {
+    try {
+        const marketData = await fetchMarketData();
+        res.json(marketData);
+    } catch (error) {
+        console.error('Market data endpoint error:', error);
+        res.status(500).json({ error: 'Failed to fetch market data' });
     }
 });
 
@@ -526,13 +706,29 @@ app.get('/api/interactions', (req, res) => {
     });
 });
 
-// Get daily grades history
+// Get daily grades with live query count
 app.get('/api/grades', (req, res) => {
-    db.all(`SELECT * FROM daily_grades ORDER BY date DESC LIMIT 30`, (err, rows) => {
+    const today = new Date().toISOString().split('T')[0];
+    
+    db.all(`SELECT * FROM daily_grades ORDER BY date DESC LIMIT 30`, (err, grades) => {
         if (err) {
             res.status(500).json({ error: err.message });
         } else {
-            res.json(rows);
+            // Get today's live interaction count
+            db.get(`SELECT COUNT(*) as count FROM interactions WHERE DATE(timestamp) = ?`, [today], (err2, todayCount) => {
+                if (grades.length > 0 && grades[0].date === today) {
+                    grades[0].total_queries = todayCount ? todayCount.count : 0;
+                } else {
+                    // Add today's data if not in grades yet
+                    grades.unshift({
+                        date: today,
+                        total_queries: todayCount ? todayCount.count : 0,
+                        accuracy_score: null,  // No fake scores
+                        notes: 'Live data - predictions not yet verified'
+                    });
+                }
+                res.json(grades);
+            });
         }
     });
 });
@@ -560,21 +756,33 @@ app.get('/health', (req, res) => {
     });
 });
 
-// Scheduled tasks (would typically use cron in production)
-// Daily grading at midnight
+// Scheduled tasks
 setInterval(async () => {
     const now = new Date();
     if (now.getHours() === 0 && now.getMinutes() === 0) {
         try {
+            // First verify predictions
+            await fetch(`http://localhost:${PORT}/api/verify-predictions`, { method: 'POST' });
+            // Then run daily grading
             await fetch(`http://localhost:${PORT}/api/grade/daily`, { method: 'POST' });
-            console.log('Daily grading completed');
+            console.log('Daily grading and verification completed');
         } catch (error) {
-            console.error('Daily grading failed:', error);
+            console.error('Daily tasks failed:', error);
         }
     }
-}, 60000); // Check every minute
+}, 60000);
 
-// Monthly learning analysis on the 1st of each month
+// Also run prediction verification every hour
+setInterval(async () => {
+    try {
+        const response = await fetch(`http://localhost:${PORT}/api/verify-predictions`, { method: 'POST' });
+        const result = await response.json();
+        console.log(`Verified ${result.verified} predictions`);
+    } catch (error) {
+        console.error('Prediction verification failed:', error);
+    }
+}, 3600000); // Every hour
+
 setInterval(async () => {
     const now = new Date();
     if (now.getDate() === 1 && now.getHours() === 2 && now.getMinutes() === 0) {
@@ -585,31 +793,31 @@ setInterval(async () => {
             console.error('Monthly learning analysis failed:', error);
         }
     }
-}, 60000); // Check every minute
+}, 60000);
 
 // Start server
 app.listen(PORT, () => {
-    console.log(`?? SMIS Backend running on port ${PORT}`);
-    console.log(`?? OpenAI configured: ${!!OPENAI_API_KEY}`);
-    console.log(`?? XSMIS configured: ${!!XSMIS_API_KEY}`);
-    console.log(`?? Database: ./smis.db`);
-    console.log(`?? Learning mode: ACTIVE`);
+    console.log(`SMIS Backend running on port ${PORT}`);
+    console.log(`OpenAI configured: ${!!OPENAI_API_KEY}`);
+    console.log(`XSMIS configured: ${!!XSMIS_API_KEY}`);
+    console.log(`Database: ./smis_data.db`);
+    console.log(`Learning mode: ACTIVE`);
+    console.log(`Prediction tracking: ENABLED`);
 });
 
 // Graceful shutdown
 process.on('SIGINT', () => {
-    console.log('?? Shutting down SMIS Backend...');
+    console.log('Shutting down SMIS Backend...');
     db.close((err) => {
         if (err) {
             console.error('Database shutdown error:', err.message);
         } else {
-            console.log('?? Database connection closed.');
+            console.log('Database connection closed.');
         }
         process.exit(0);
     });
 });
 
-// Error handling
 process.on('unhandledRejection', (reason, promise) => {
     console.error('Unhandled Rejection at:', promise, 'reason:', reason);
 });

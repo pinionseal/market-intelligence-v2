@@ -3,3 +3,13 @@ node_modules/
 .env
 *.db
 .DS_Store
+.env
+node_modules/
+.DS_Store
+*.log
+*.backup*
+*.db*
+dist/
+build/
+coverage/
+.vscode/

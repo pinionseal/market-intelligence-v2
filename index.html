@@ -1,0 +1,812 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>SMIS - Systematic Market Intelligence System Latest Version</title>
+    <link rel="icon" href="data:," />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        
+        body {
+            background: linear-gradient(135deg, #0a0e1a 0%, #0d1117 50%, #0a0e1a 100%);
+            color: #e0e0e0;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+            min-height: 100vh;
+        }
+        
+        .main-container {
+            padding: 2rem;
+            max-width: 1600px;
+            margin: 0 auto;
+        }
+        
+        .header-title {
+            color: #00ff80;
+            font-size: 3.5rem;
+            font-weight: 700;
+            text-align: center;
+            text-shadow: 0 0 30px rgba(0, 255, 128, 0.8);
+            margin-bottom: 0.5rem;
+        }
+        
+        .header-subtitle {
+            color: #00d4ff;
+            text-align: center;
+            font-size: 1rem;
+            margin-bottom: 1rem;
+        }
+        
+        .status-bar {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 2rem;
+            margin-bottom: 2rem;
+        }
+        
+        .status-indicator {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            color: #a0a0a0;
+            font-size: 0.875rem;
+        }
+        
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            background: #00ff80;
+            border-radius: 50%;
+            box-shadow: 0 0 10px rgba(0, 255, 128, 0.8);
+        }
+        
+        .input-section {
+            background: rgba(0, 20, 40, 0.3);
+            border: 1px solid rgba(0, 255, 128, 0.2);
+            border-radius: 12px;
+            padding: 1.5rem;
+            margin-bottom: 2rem;
+            backdrop-filter: blur(10px);
+        }
+        
+        .input-wrapper {
+            display: flex;
+            gap: 1rem;
+        }
+        
+        .main-input {
+            flex: 1;
+            background: rgba(0, 0, 0, 0.5);
+            border: 1px solid rgba(0, 255, 128, 0.3);
+            color: #00ff80;
+            padding: 0.75rem 1rem;
+            border-radius: 8px;
+            font-size: 0.95rem;
+            transition: all 0.3s;
+        }
+        
+        .main-input:focus {
+            outline: none;
+            border-color: #00ff80;
+            box-shadow: 0 0 20px rgba(0, 255, 128, 0.3);
+        }
+        
+        .main-input::placeholder {
+            color: rgba(0, 255, 128, 0.4);
+        }
+        
+        .analyze-btn {
+            background: linear-gradient(135deg, rgba(0, 255, 128, 0.2), rgba(0, 212, 255, 0.2));
+            border: 1px solid #00ff80;
+            color: #00ff80;
+            padding: 0.75rem 2rem;
+            border-radius: 8px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+        
+        .analyze-btn:hover {
+            background: linear-gradient(135deg, rgba(0, 255, 128, 0.3), rgba(0, 212, 255, 0.3));
+            box-shadow: 0 0 25px rgba(0, 255, 128, 0.5);
+            transform: translateY(-1px);
+        }
+        
+        .content-grid {
+            display: grid;
+            grid-template-columns: 300px 1fr 300px;
+            gap: 1.5rem;
+            margin-bottom: 2rem;
+        }
+        
+        .panel {
+            background: rgba(0, 20, 40, 0.4);
+            border: 1px solid rgba(0, 255, 128, 0.15);
+            border-radius: 12px;
+            padding: 1.5rem;
+            backdrop-filter: blur(10px);
+        }
+        
+        .panel-title {
+            color: #ffffff;
+            font-size: 1.1rem;
+            font-weight: 600;
+            margin-bottom: 1.5rem;
+            text-align: center;
+        }
+        
+        .price-display {
+            text-align: center;
+            margin-bottom: 1.5rem;
+        }
+        
+        .price-main {
+            color: #00ff80;
+            font-size: 2.5rem;
+            font-weight: 700;
+            text-shadow: 0 0 20px rgba(0, 255, 128, 0.6);
+        }
+        
+        .price-change {
+            font-size: 1.1rem;
+            margin-top: 0.25rem;
+        }
+        
+        .price-change.positive { color: #00ff80; }
+        .price-change.negative { color: #ff4444; }
+        
+        .indicators-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 0.75rem;
+            margin-bottom: 1.5rem;
+        }
+        
+        .indicator-card {
+            background: rgba(0, 0, 0, 0.4);
+            border: 1px solid rgba(0, 255, 128, 0.1);
+            border-radius: 8px;
+            padding: 0.75rem;
+            text-align: center;
+        }
+        
+        .indicator-label {
+            color: #808080;
+            font-size: 0.75rem;
+            margin-bottom: 0.25rem;
+        }
+        
+        .indicator-value {
+            color: #00ff80;
+            font-size: 1.1rem;
+            font-weight: 600;
+        }
+        
+        .stats-list {
+            display: flex;
+            flex-direction: column;
+            gap: 0.75rem;
+        }
+        
+        .stat-row {
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.9rem;
+        }
+        
+        .stat-label { color: #808080; }
+        .stat-value { color: #00ff80; }
+        
+        .response-area {
+            color: #00ff80;
+            font-size: 0.95rem;
+            line-height: 1.7;
+            min-height: 300px;
+        }
+        
+        .response-area h3 {
+            color: #00ff80;
+            font-size: 1.2rem;
+            font-weight: 600;
+            margin: 1.5rem 0 0.75rem 0;
+        }
+        
+        .response-area p {
+            margin-bottom: 1rem;
+        }
+        
+        .grade-display {
+            text-align: center;
+            margin-bottom: 1.5rem;
+        }
+        
+        .grade-value {
+            color: #00ff80;
+            font-size: 2rem;
+            font-weight: 700;
+            text-shadow: 0 0 20px rgba(0, 255, 128, 0.6);
+        }
+        
+        .grade-label {
+            color: #00d4ff;
+            font-size: 0.85rem;
+            margin-top: 0.25rem;
+        }
+        
+        .metrics-list {
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+        }
+        
+        .metric-item {
+            background: rgba(0, 0, 0, 0.4);
+            border: 1px solid rgba(0, 255, 128, 0.1);
+            border-radius: 8px;
+            padding: 0.75rem;
+        }
+        
+        .metric-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        
+        .metric-label {
+            color: #a0a0a0;
+            font-size: 0.85rem;
+        }
+        
+        .metric-value {
+            color: #00ff80;
+            font-weight: 600;
+        }
+        
+        .chart-section {
+            background: rgba(0, 20, 40, 0.4);
+            border: 1px solid rgba(0, 255, 128, 0.15);
+            border-radius: 12px;
+            padding: 1.5rem;
+            backdrop-filter: blur(10px);
+        }
+        
+        .chart-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1.5rem;
+        }
+        
+        .chart-title {
+            color: #ffffff;
+            font-size: 1.1rem;
+            font-weight: 600;
+        }
+        
+        .period-buttons {
+            display: flex;
+            gap: 0.5rem;
+        }
+        
+        .period-btn {
+            background: rgba(0, 100, 200, 0.2);
+            border: 1px solid rgba(0, 100, 200, 0.4);
+            color: #00d4ff;
+            padding: 0.25rem 0.75rem;
+            border-radius: 4px;
+            font-size: 0.8rem;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        
+        .period-btn:hover, .period-btn.active {
+            background: rgba(0, 100, 200, 0.4);
+            border-color: #00d4ff;
+        }
+        
+        .system-status {
+            background: rgba(0, 255, 128, 0.05);
+            border: 1px solid rgba(0, 255, 128, 0.2);
+            border-radius: 8px;
+            padding: 0.75rem;
+            margin-top: 1rem;
+        }
+        
+        .system-status-title {
+            color: #00ff80;
+            font-size: 0.85rem;
+            font-weight: 600;
+            margin-bottom: 0.25rem;
+        }
+        
+        .system-status-text {
+            color: #00ff80;
+            font-size: 0.75rem;
+            opacity: 0.8;
+        }
+        
+        .loading-spinner {
+            display: inline-block;
+            width: 16px;
+            height: 16px;
+            border: 2px solid rgba(0, 255, 128, 0.3);
+            border-top-color: #00ff80;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+        
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+    <div class="main-container">
+        <!-- Header -->
+        <h1 class="header-title">SMIS</h1>
+        <p class="header-subtitle">Systematic Market Intelligence System Latest Version</p>
+        
+        <div class="status-bar">
+            <div class="status-indicator">
+                <div class="status-dot"></div>
+                <span>System Active</span>
+            </div>
+            <div class="status-indicator">
+                <span id="current-time">--:--:--</span>
+            </div>
+        </div>
+
+        <!-- Input Section -->
+        <div class="input-section">
+            <div class="input-wrapper">
+                <input 
+                    type="text" 
+                    id="user-query" 
+                    class="main-input"
+                    placeholder="Ask about Bitcoin, Ethereum, Solana trends, price predictions..."
+                />
+                <button id="send-btn" class="analyze-btn">
+                    <span id="btn-text">Analyze</span>
+                    <div id="btn-spinner" class="loading-spinner" style="display: none; margin-left: 8px;"></div>
+                </button>
+            </div>
+        </div>
+
+        <!-- Main Content Grid -->
+        <div class="content-grid">
+            <!-- Left Panel: Live Market Data -->
+            <div class="panel">
+                <h2 class="panel-title">Live Market Data</h2>
+                
+                <div class="price-display">
+                    <div class="price-main" id="btc-price">$--,---</div>
+                    <div class="price-change" id="btc-change">--%</div>
+                </div>
+                
+                <div class="indicators-grid">
+                    <div class="indicator-card">
+                        <div class="indicator-label">RSI</div>
+                        <div class="indicator-value" id="rsi-value">--</div>
+                    </div>
+                    <div class="indicator-card">
+                        <div class="indicator-label">MACD</div>
+                        <div class="indicator-value" id="macd-value">--</div>
+                    </div>
+                </div>
+                
+                <div class="stats-list">
+                    <div class="stat-row">
+                        <span class="stat-label">Volume:</span>
+                        <span class="stat-value" id="volume">$--B</span>
+                    </div>
+                    <div class="stat-row">
+                        <span class="stat-label">Support:</span>
+                        <span class="stat-value" id="support">$--,---</span>
+                    </div>
+                    <div class="stat-row">
+                        <span class="stat-label">Resistance:</span>
+                        <span class="stat-value" id="resistance">$--,---</span>
+                    </div>
+                </div>
+                
+                <div style="margin-top: 1.5rem; height: 100px;">
+                    <canvas id="miniChart"></canvas>
+                </div>
+            </div>
+
+            <!-- Center Panel: Analysis Response -->
+            <div class="panel">
+                <h2 class="panel-title">Analysis Response</h2>
+                <div id="response-area" class="response-area">
+                    <p>Welcome to SMIS! Ask me about Bitcoin, Ethereum, Solana, or any cryptocurrency trends and predictions.</p>
+                    <p style="font-size: 0.85rem; opacity: 0.7;">?? Try: "Ethereum vs Bitcoin comparison" or "Solana price trend analysis"</p>
+                </div>
+                <div id="typing-indicator" style="display: none; color: #00ff80;">...</div>
+            </div>
+
+            <!-- Right Panel: System Performance -->
+            <div class="panel">
+                <h2 class="panel-title">System Performance</h2>
+                
+                <div class="grade-display">
+                    <div class="grade-value" id="latest-grade">--</div>
+                    <div class="grade-label">Today's Accuracy</div>
+                </div>
+                
+                <div class="metrics-list">
+                    <div class="metric-item">
+                        <div class="metric-row">
+                            <span class="metric-label">Queries Today:</span>
+                            <span class="metric-value" id="queries-today">--</span>
+                        </div>
+                    </div>
+                    <div class="metric-item">
+                        <div class="metric-row">
+                            <span class="metric-label">Predictions:</span>
+                            <span class="metric-value" id="predictions-today">0</span>
+                        </div>
+                    </div>
+                    <div class="metric-item">
+                        <div class="metric-row">
+                            <span class="metric-label">Learning Mode:</span>
+                            <span class="metric-value" style="color: #00ff80;">Active</span>
+                        </div>
+                    </div>
+                </div>
+                
+                <div style="margin-top: 1.5rem;">
+                    <h4 style="color: #a0a0a0; font-size: 0.85rem; margin-bottom: 0.5rem;">7-Day Performance</h4>
+                    <canvas id="performanceChart" style="max-height: 60px;"></canvas>
+                </div>
+                
+                <div class="system-status">
+                    <div class="system-status-title">System Status</div>
+                    <div class="system-status-text" id="system-status">All systems operational</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Bottom Chart Section -->
+        <div class="chart-section">
+            <div class="chart-header">
+                <h3 class="chart-title" id="chart-title">Bitcoin Price Chart (7 Days)</h3>
+                <div class="period-buttons">
+                    <button class="period-btn" data-period="1D">1D</button>
+                    <button class="period-btn active" data-period="1W">1W</button>
+                    <button class="period-btn" data-period="1M">1M</button>
+                </div>
+            </div>
+            <div style="height: 350px;">
+                <canvas id="mainChart"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Initialize variables
+        let mainChart = null;
+        let miniChart = null;
+        let performanceChart = null;
+        let isTyping = false;
+
+        // Initialize on DOM load
+        document.addEventListener('DOMContentLoaded', function() {
+            initializeCharts();
+            updateTime();
+            loadGradingData();
+            loadMarketData();  // ADDED: Load market data on page load
+            setInterval(updateTime, 1000);
+            setInterval(loadMarketData, 30000);  // ADDED: Refresh market data every 30 seconds
+            
+            // Event listeners
+            const sendBtn = document.getElementById('send-btn');
+            const queryInput = document.getElementById('user-query');
+            
+            if (sendBtn) sendBtn.addEventListener('click', sendQuery);
+            if (queryInput) queryInput.addEventListener('keypress', function(e) {
+                if (e.key === 'Enter') sendQuery();
+            });
+            
+            // Period buttons
+            document.querySelectorAll('.period-btn').forEach(btn => {
+                btn.addEventListener('click', function() {
+                    document.querySelectorAll('.period-btn').forEach(b => b.classList.remove('active'));
+                    this.classList.add('active');
+                    updateMainChart(this.dataset.period);
+                });
+            });
+        });
+
+        function updateTime() {
+            const el = document.getElementById('current-time');
+            if (el) el.textContent = new Date().toLocaleTimeString();
+        }
+
+        async function loadGradingData() {
+            try {
+                const response = await fetch('/api/grades');
+                const data = await response.json();
+                
+                if (data && data.length > 0) {
+                    const latest = data[0];
+                    document.getElementById('latest-grade').textContent = Math.round(latest.accuracy_score) + '%';
+                    document.getElementById('queries-today').textContent = latest.total_queries || 0;
+                    document.getElementById('predictions-today').textContent = latest.accurate_predictions || 0;
+                    
+                    // Update performance chart with last 7 days
+                    if (data.length > 1) {
+                        const weekData = data.slice(0, 7).reverse();
+                        updatePerformanceChart(weekData);
+                    }
+                }
+            } catch (error) {
+                console.error('Error loading grading data:', error);
+                document.getElementById('latest-grade').textContent = 'N/A';
+            }
+        }
+
+        async function loadMarketData() {
+            try {
+                const response = await fetch('/api/market-data');
+                if (response.ok) {
+                    const marketData = await response.json();
+                    updateMarketDisplay(marketData);
+                    updateMiniChart(marketData);
+                }
+            } catch (error) {
+                console.error('Error loading market data:', error);
+            }
+        }
+
+        async function sendQuery() {
+            if (isTyping) return;
+            
+            const input = document.getElementById('user-query');
+            const query = input.value.trim();
+            if (!query) return;
+            
+            isTyping = true;
+            setButtonLoading(true);
+            
+            try {
+                const response = await fetch('/api/chat', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message: query })
+                });
+                
+                const data = await response.json();
+                
+                if (data.response) {
+                    displayResponse(data.response);
+                    if (data.market_data) updateMarketDisplay(data.market_data);
+                }
+            } catch (error) {
+                console.error('Query error:', error);
+                displayResponse('Failed to get response. Please try again.');
+            } finally {
+                setButtonLoading(false);
+                isTyping = false;
+                input.value = '';
+            }
+        }
+
+        function setButtonLoading(loading) {
+            const btnText = document.getElementById('btn-text');
+            const btnSpinner = document.getElementById('btn-spinner');
+            
+            if (loading) {
+                btnText.textContent = 'Analyzing...';
+                btnSpinner.style.display = 'inline-block';
+            } else {
+                btnText.textContent = 'Analyze';
+                btnSpinner.style.display = 'none';
+            }
+        }
+
+        function displayResponse(text) {
+            const responseArea = document.getElementById('response-area');
+            
+            // Convert markdown-style formatting to HTML
+            const formatted = text
+                .replace(/###\s+(.*?)$/gm, '<h3>$1</h3>')
+                .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+                .replace(/\n\n/g, '</p><p>')
+                .replace(/\n/g, '<br>');
+            
+            responseArea.innerHTML = '<p>' + formatted + '</p>';
+        }
+
+        function updateMarketDisplay(data) {
+            if (!data) return;
+            
+            document.getElementById('btc-price').textContent = 
+                '$' + (data.price || 0).toLocaleString('en-US', {maximumFractionDigits: 0});
+            
+            const changeEl = document.getElementById('btc-change');
+            const change = data.change_24h || 0;
+            changeEl.textContent = (change >= 0 ? '+' : '') + change.toFixed(2) + '%';
+            changeEl.className = change >= 0 ? 'price-change positive' : 'price-change negative';
+            
+            document.getElementById('rsi-value').textContent = (data.rsi || 0).toFixed(1);
+            document.getElementById('macd-value').textContent = data.macd || '--';
+            document.getElementById('volume').textContent = '$' + ((data.volume || 0) / 1e9).toFixed(1) + 'B';
+            document.getElementById('support').textContent = '$' + (data.support_level || 0).toLocaleString();
+            document.getElementById('resistance').textContent = '$' + (data.resistance_level || 0).toLocaleString();
+            
+            updateMiniChart(data.price);
+        }
+
+        function initializeCharts() {
+            // Mini Chart
+            const miniCtx = document.getElementById('miniChart')?.getContext('2d');
+            if (miniCtx) {
+                miniChart = new Chart(miniCtx, {
+                    type: 'line',
+                    data: {
+                        labels: Array(24).fill(''),
+                        datasets: [{
+                            data: generateSampleData(115000, 24),
+                            borderColor: '#00ff80',
+                            backgroundColor: 'rgba(0, 255, 128, 0.1)',
+                            borderWidth: 2,
+                            tension: 0.4,
+                            fill: true,
+                            pointRadius: 0
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { display: false } },
+                        scales: {
+                            x: { display: false },
+                            y: { display: false }
+                        }
+                    }
+                });
+            }
+            
+            // Main Chart
+            updateMainChart('1W');
+            
+            // Performance Chart
+            const perfCtx = document.getElementById('performanceChart')?.getContext('2d');
+            if (perfCtx) {
+                performanceChart = new Chart(perfCtx, {
+                    type: 'bar',
+                    data: {
+                        labels: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+                        datasets: [{
+                            data: [85, 88, 92, 87, 90, 85, 89],
+                            backgroundColor: 'rgba(0, 255, 128, 0.3)',
+                            borderColor: '#00ff80',
+                            borderWidth: 1
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { display: false } },
+                        scales: {
+                            x: {
+                                grid: { display: false },
+                                ticks: { color: '#606060', font: { size: 10 } }
+                            },
+                            y: { display: false, min: 70, max: 100 }
+                        }
+                    }
+                });
+            }
+        }
+
+        function updateMainChart(period) {
+            const ctx = document.getElementById('mainChart')?.getContext('2d');
+            if (!ctx) return;
+            
+            if (mainChart) mainChart.destroy();
+            
+            const dataPoints = period === '1D' ? 24 : period === '1W' ? 7 : 30;
+            const labels = generateLabels(period, dataPoints);
+            const data = generateSampleData(115000, dataPoints);
+            
+            mainChart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        label: 'Bitcoin Price',
+                        data: data,
+                        borderColor: '#F7931A',
+                        backgroundColor: 'rgba(247, 147, 26, 0.1)',
+                        borderWidth: 2,
+                        tension: 0.3,
+                        fill: true,
+                        pointRadius: 0,
+                        pointHoverRadius: 5
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: { intersect: false, mode: 'index' },
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: {
+                            backgroundColor: 'rgba(0, 0, 0, 0.8)',
+                            titleColor: '#00ff80',
+                            bodyColor: '#ffffff',
+                            borderColor: '#00ff80',
+                            borderWidth: 1
+                        }
+                    },
+                    scales: {
+                        x: {
+                            grid: { color: 'rgba(255, 255, 255, 0.05)' },
+                            ticks: { color: '#606060' }
+                        },
+                        y: {
+                            grid: { color: 'rgba(255, 255, 255, 0.05)' },
+                            ticks: {
+                                color: '#606060',
+                                callback: value => '$' + value.toLocaleString()
+                            }
+                        }
+                    }
+                }
+            });
+            
+            // Update title
+            const periodText = period === '1D' ? '24 Hours' : period === '1W' ? '7 Days' : '30 Days';
+            document.getElementById('chart-title').textContent = `Bitcoin Price Chart (${periodText})`;
+        }
+
+        function updateMiniChart(price) {
+            if (miniChart && price) {
+                const data = miniChart.data.datasets[0].data;
+                data.shift();
+                data.push(price);
+                miniChart.update('none');
+            }
+        }
+
+        function updatePerformanceChart(grades) {
+            if (performanceChart && grades) {
+                performanceChart.data.datasets[0].data = grades.map(g => g.accuracy_score || 85);
+                performanceChart.update();
+            }
+        }
+
+        function generateSampleData(base, count) {
+            const data = [];
+            let current = base;
+            for (let i = 0; i < count; i++) {
+                current += (Math.random() - 0.5) * (base * 0.02);
+                data.push(Math.round(current));
+            }
+            return data;
+        }
+
+        function generateLabels(period, count) {
+            const labels = [];
+            const now = new Date();
+            
+            for (let i = count - 1; i >= 0; i--) {
+                const time = new Date(now);
+                if (period === '1D') {
+                    time.setHours(time.getHours() - i);
+                    labels.push(time.getHours() + ':00');
+                } else {
+                    time.setDate(time.getDate() - i);
+                    labels.push(time.toLocaleDateString('en', { month: 'short', day: 'numeric' }));
+                }
+            }
+            return labels;
+        }
+    </script>
+</body>
+</html>
